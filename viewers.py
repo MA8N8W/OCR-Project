@@ -1,14 +1,16 @@
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QPoint, Qt, pyqtSignal
+from PyQt6.QtCore import QPoint, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import (
     QAction,
     QGuiApplication,
     QIcon,
+    QImage,
     QPalette,
     QPixmap,
     QTextCursor,
+    QTextDocument,
     QWheelEvent,
 )
 from PyQt6.QtWidgets import (
@@ -80,6 +82,12 @@ class BaseViewer(QWidget):
 class ZoomableTextBrowser(QTextBrowser):
     """QTextBrowser that zooms text only when Ctrl is held while scrolling."""
 
+    resized = pyqtSignal()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.resized.emit()
+
     def wheelEvent(self, event: QWheelEvent):
         if (
             self.underMouse()
@@ -137,8 +145,11 @@ class MDViewer(BaseViewer):
     def __init__(self, stage_id: str, title: str, parent=None):
         super().__init__(stage_id, title, parent)
         self._raw_markdown = ""
+        self._images: dict[str, QImage] = {}
         self._is_formatted = True
         self._is_syncing = False  # Prevents feedback loops
+        self._is_fitting_images = False
+        self._clear_image_resources = False
 
         self.toggle_md_btn = QPushButton("Raw MD")
         self.toggle_md_btn.setCheckable(True)
@@ -151,9 +162,12 @@ class MDViewer(BaseViewer):
 
         # Listen to user scrollbar movement
         self.browser.verticalScrollBar().valueChanged.connect(self._on_scroll)
+        self.browser.resized.connect(self._fit_images)
 
-    def set_content(self, markdown_text: str):
+    def set_content(self, markdown_text: str, images: dict[str, QImage] | None = None):
         self._raw_markdown = markdown_text
+        self._images = dict(images) if images else {}
+        self._clear_image_resources = True
         self._render()
 
     def _on_toggle_format(self, checked: bool):
@@ -162,14 +176,75 @@ class MDViewer(BaseViewer):
         self._render()
 
     def _render(self):
+        was_syncing = self._is_syncing
         self._is_syncing = True
-        v_scroll = self.browser.verticalScrollBar().value()
-        if self._is_formatted:
-            self.browser.setMarkdown(self._raw_markdown)
-        else:
-            self.browser.setPlainText(self._raw_markdown)
-        self.browser.verticalScrollBar().setValue(v_scroll)
-        self._is_syncing = False
+        try:
+            v_scroll = self.browser.verticalScrollBar().value()
+            if self._is_formatted:
+                self.browser.setMarkdown(self._raw_markdown)
+                for url, image in self._images.items():
+                    self.browser.document().addResource(
+                        QTextDocument.ResourceType.ImageResource, QUrl(url), image
+                    )
+                self.browser.document().markContentsDirty(
+                    0, self.browser.document().characterCount()
+                )
+                self._fit_images()
+            else:
+                if self._clear_image_resources:
+                    self.browser.setMarkdown("")
+                self.browser.setPlainText(self._raw_markdown)
+            self._clear_image_resources = False
+            self.browser.verticalScrollBar().setValue(v_scroll)
+        finally:
+            self._is_syncing = was_syncing
+
+    def _fit_images(self):
+        if not self._is_formatted or not self._images or self._is_fitting_images:
+            return
+        self._is_fitting_images = True
+        was_syncing = self._is_syncing
+        self._is_syncing = True
+        scroll = self.browser.verticalScrollBar().value()
+        try:
+            document = self.browser.document()
+            block = document.begin()
+            while block.isValid():
+                iterator = block.begin()
+                while not iterator.atEnd():
+                    fragment = iterator.fragment()
+                    if fragment.isValid() and fragment.charFormat().isImageFormat():
+                        image_format = fragment.charFormat().toImageFormat()
+                        image = self._images.get(image_format.name())
+                        if image is not None and image.width() > 0:
+                            cursor = QTextCursor(document)
+                            cursor.setPosition(fragment.position())
+                            left = (
+                                self.browser.cursorRect(cursor).left()
+                                + self.browser.horizontalScrollBar().value()
+                            )
+                            max_width = max(
+                                1.0,
+                                self.browser.viewport().width() - max(0, left)
+                                - document.documentMargin()
+                                - block.blockFormat().rightMargin() - 2,
+                            )
+                            width = min(float(image.width()), max_width)
+                            height = width * image.height() / image.width()
+                            if image_format.width() != width or image_format.height() != height:
+                                image_format.setWidth(width)
+                                image_format.setHeight(height)
+                                cursor.setPosition(
+                                    fragment.position() + fragment.length(),
+                                    QTextCursor.MoveMode.KeepAnchor,
+                                )
+                                cursor.setCharFormat(image_format)
+                    iterator += 1
+                block = block.next()
+            self.browser.verticalScrollBar().setValue(scroll)
+        finally:
+            self._is_syncing = was_syncing
+            self._is_fitting_images = False
 
     def _on_scroll(self, _value: int):
         if self._is_syncing:
