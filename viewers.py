@@ -314,104 +314,27 @@ class InputViewer(BaseViewer):
         self.image_view = ZoomableImageCanvas()
         self.stack.addWidget(self.image_view)
 
-        # Page 1: bundled PDF.js widget
-        self.pdf_view = PDFViewerWidget(preset="kiosk")
-        self.stack.addWidget(self.pdf_view)
+        # The PDF.js widget is created on demand: an embedded web view makes
+        # window resizing flicker, even when it is not showing anything.
+        self.pdf_view: PDFViewerWidget | None = None
 
         self.set_content_widget(self.stack)
+
+    def _discard_pdf_view(self):
+        if self.pdf_view is not None:
+            self.stack.removeWidget(self.pdf_view)
+            self.pdf_view.deleteLater()
+            self.pdf_view = None
 
     def load_file(self, file_path: str):
         ext = Path(file_path).suffix.lower()
         if ext == ".pdf":
+            if self.pdf_view is None:
+                self.pdf_view = PDFViewerWidget(preset="kiosk")
+                self.stack.addWidget(self.pdf_view)
             self.stack.setCurrentWidget(self.pdf_view)
             self.pdf_view.load_pdf(file_path)
         else:
             self.stack.setCurrentWidget(self.image_view)
+            self._discard_pdf_view()
             self.image_view.load_image(file_path)
-
-
-
-class MainWindow(QMainWindow):
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("Docling OCR & Translation Pipeline")
-        self.resize(1400, 800)
-
-        self.sync_scroll_enabled = True
-        self.sync_btn = QPushButton("Synced Scrolling")
-        self.sync_btn.setCheckable(True)
-        self.sync_btn.setChecked(True)
-        self.sync_btn.toggled.connect(self._toggle_sync_scroll)
-
-        central = QWidget()
-        self.setCentralWidget(central)
-        root_layout = QVBoxLayout(central)
-
-        # Top Toggle Bar for the 4 Views
-        toggle_bar = QHBoxLayout()
-        toggle_bar.addWidget(self.sync_btn)
-        root_layout.addLayout(toggle_bar)
-
-        # Splitter holding all 4 viewers side by side
-        self.splitter = QSplitter(Qt.Orientation.Horizontal)
-        root_layout.addWidget(self.splitter, stretch=1)
-
-        # Instantiate the 4 views (ensure BaseStageViewer matches your base class name)
-        self.viewers: dict[str, BaseViewer] = {
-            "view_input": InputViewer(),
-            "view_ocr": MDViewer("ocr", "OCR Output"),
-            "view_translation": MDViewer("mt", "Initial Translation"),
-            "view_verification": MDViewer("llm", "LLM Verified Translation"),
-        }
-
-        self.toggle_buttons: dict[str, QPushButton] = {}
-
-        for stage_id, viewer in self.viewers.items():
-            self.splitter.addWidget(viewer)
-            viewer.closed_requested.connect(self._sync_toggle_button)
-
-            btn = QPushButton(viewer.title_label.text().replace("<b>", "").replace("</b>", ""))
-            btn.setCheckable(True)
-            btn.setChecked(True)
-            btn.toggled.connect(lambda checked, v=viewer: v.setVisible(checked))
-            toggle_bar.addWidget(btn)
-            self.toggle_buttons[stage_id] = btn
-
-        # Wire up synchronized scrolling across the 3 MDViewers
-        self.md_viewers: list[MDViewer] = [
-            self.viewers["view_ocr"],
-            self.viewers["view_translation"],
-            self.viewers["view_verification"],
-        ]
-        for md_view in self.md_viewers:
-            md_view.scroll_block_changed.connect(self._on_md_scrolled)
-
-        # Populate sample Markdown data
-        self.viewers["view_ocr"].set_content("# OCR Result\n\nExtracted text from **Docling**.")
-        self.viewers["view_translation"].set_content("# Machine Translation\n\nNon-context-aware output.")
-        self.viewers["view_verification"].set_content("# Verified Output\n\nContext-aware **LLM pass**.")
-
-    def _sync_toggle_button(self, stage_id: str):
-        self.toggle_buttons[stage_id].setChecked(False)
-
-    def _toggle_sync_scroll(self, checked: bool):
-        self.sync_scroll_enabled = checked
-
-    def _on_md_scrolled(self, source_id: str, block_num: int, intra_ratio: float):
-        if not self.sync_scroll_enabled:
-            return
-
-        source_viewer: MDViewer = self.viewers[source_id]
-        source_total = source_viewer.browser.document().blockCount()
-
-        for target_viewer in self.md_viewers:
-            if target_viewer.stage_id != source_id and target_viewer.isVisible():
-                target_viewer.sync_to_block(block_num, source_total, intra_ratio)
-
-
-
-if __name__ == "__main__":
-    app = QApplication(sys.argv)
-    win = MainWindow()
-    win.show()
-    sys.exit(app.exec())

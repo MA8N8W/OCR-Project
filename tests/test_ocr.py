@@ -53,11 +53,56 @@ class OCRTests(unittest.TestCase):
             window.start_ocr_clicked()
         args, kwargs = worker.call_args
         self.assertEqual(args[2:], ("smoldocling", "cpu"))
-        self.assertEqual(kwargs, {"vlm_mode": True, "extract_pictures": True})
+        self.assertEqual(
+            kwargs,
+            {"vlm_mode": True, "extract_pictures": True, "selected_lang": ""},
+        )
         self.assertFalse(window.ocr_start_button.isEnabled())
         self.assertFalse(window.ocr_mode_radio.isEnabled())
         self.assertFalse(window.extract_pictures_checkbox.isEnabled())
         window.ocr_running = False
+
+    def test_ocr_hint_input_uses_engine_language_code(self):
+        window = self.window
+        self.assertIsInstance(window.ocr_hint_input, main.QLineEdit)
+        self.assertEqual(window.ocr_hint_input.placeholderText(), "eng")
+        for engine, placeholder in (
+            ("EasyOCR", "en"),
+            ("RapidOCR", "en"),
+            ("TesseractCLI", "eng"),
+        ):
+            window.ocr_engine_combo.setCurrentText(engine)
+            self.assertEqual(window.ocr_hint_input.placeholderText(), placeholder)
+
+        window.ocr_hint_input.setText("de")
+        window.input_path = "scan.pdf"
+        with patch.object(main, "OCRWorker") as worker_factory:
+            window.start_ocr_clicked()
+        self.assertEqual(worker_factory.call_args.kwargs["selected_lang"], "de")
+        window.ocr_running = False
+
+        worker = main.OCRWorker(
+            "scan.pdf", str(self.root / "output.json"), "EasyOCR", "cpu",
+            selected_lang="de",
+        )
+        with patch.object(worker, "_convert") as convert:
+            worker._run_ocr()
+        options = convert.call_args.args[0]
+        self.assertEqual(options.ocr_options.lang, ["de"])
+
+        for engine, config, default_lang in (
+            ("TesseractCLI", "", "eng"),
+            ("EasyOCR", "cpu", "en"),
+            ("RapidOCR", "torch", "en"),
+        ):
+            with self.subTest(engine=engine):
+                worker = main.OCRWorker(
+                    "scan.pdf", str(self.root / "output.json"), engine, config,
+                )
+                with patch.object(worker, "_convert") as convert:
+                    worker._run_ocr()
+                options = convert.call_args.args[0]
+                self.assertEqual(options.ocr_options.lang, [default_lang])
 
     def test_pipeline_options_for_both_modes_and_formats(self):
         for vlm, engine, device, extract in (
