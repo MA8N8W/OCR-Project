@@ -1,7 +1,9 @@
 import json
 import re
+import threading
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
 from pathlib import Path
 
@@ -16,6 +18,10 @@ DEFAULT_SYSTEM_PROMPT = (
     "Preserve the meaning, tone, numbers, names and formatting. "
     "Reply with the translation only, without explanations or quotation marks."
 )
+
+STALL_TIMEOUT = 120
+MAX_CONCURRENT_REQUESTS = 4
+BATCH_SIZE = 25
 
 
 def build_system_prompt(source_language: str, target_language: str, custom_prompt: str = "") -> str:
@@ -66,14 +72,13 @@ class TranslationCancelled(Exception):
     pass
 
 
-STALL_TIMEOUT = 120
-
-
 def chat_translate(
     base_url: str, api_key: str, model: str, system_prompt: str, text: str,
-    track=None, is_cancelled=None,
+    register_response=None, unregister_response=None, is_cancelled=None,
 ) -> str:
-    """Stream a completion so a stalled or halted model is noticed within STALL_TIMEOUT."""
+    if is_cancelled and is_cancelled():
+        raise TranslationCancelled()
+
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -92,11 +97,15 @@ def chat_translate(
     )
     parts = []
     finished = False
+    active_resp = None
     try:
         with urllib.request.urlopen(request, timeout=STALL_TIMEOUT) as response:
-            if track:
-                track(response)
+            active_resp = response
+            if register_response:
+                register_response(response)
             for raw in response:
+                if is_cancelled and is_cancelled():
+                    raise TranslationCancelled()
                 line = raw.decode("utf-8", errors="replace").strip()
                 if not line.startswith("data:"):
                     continue
@@ -108,17 +117,18 @@ def chat_translate(
                 parts.append((choice.get("delta") or {}).get("content") or "")
                 if choice.get("finish_reason"):
                     finished = True
+    except TranslationCancelled:
+        raise
     except urllib.error.HTTPError as error:
         raise RuntimeError(f"HTTP {error.code}: {error.reason}") from error
     except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError) as error:
         if is_cancelled and is_cancelled():
             raise TranslationCancelled() from error
-        raise RuntimeError(
-            f"The model provider stopped responding or the model was halted: {error}"
-        ) from error
+        raise RuntimeError(f"The model provider stopped responding or the model was halted: {error}") from error
     finally:
-        if track:
-            track(None)
+        if active_resp and unregister_response:
+            unregister_response(active_resp)
+
     if is_cancelled and is_cancelled():
         raise TranslationCancelled()
     if not finished:
@@ -127,33 +137,85 @@ def chat_translate(
     return reply.strip()
 
 
-def translate_with_function(document: DoclingDocument, translate_text) -> DoclingDocument:
+def _translate_batch(batch: list[str], translate_text) -> dict[str, str]:
+    """Több szöveget egyszerre, JSON tömbként fordít le; hiba esetén visszaesik egyenkénti fordításra."""
+    if len(batch) == 1:
+        return {batch[0]: translate_text(batch[0])}
+
+    batch_instruction = (
+        "Input is a JSON array of strings. Translate each element individually and return ONLY a valid JSON array "
+        "of translated strings in the exact same order and length. Do not add markdown fences or explanations.\n\n"
+        + json.dumps(batch, ensure_ascii=False)
+    )
+    raw_reply = translate_text(batch_instruction)
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_reply.strip(), flags=re.IGNORECASE)
+
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, list) and len(parsed) == len(batch) and all(isinstance(x, str) for x in parsed):
+            return dict(zip(batch, parsed))
+    except json.JSONDecodeError:
+        pass
+
+    # Fallback: ha a kisebb modell elrontaná a JSON formátumot, biztonságosan lefordítja egyesével
+    return {t: translate_text(t) for t in batch}
+
+
+def translate_with_function(
+    document: DoclingDocument, translate_text, max_workers: int = MAX_CONCURRENT_REQUESTS, is_cancelled=None
+) -> DoclingDocument:
     result = deepcopy(document)
+
+    unique_texts = []
+    seen = set()
+    for item in result.texts:
+        if not isinstance(item, (CodeItem, FormulaItem)) and item.text and item.text.strip() and item.text not in seen:
+            seen.add(item.text)
+            unique_texts.append(item.text)
+
+    for table in result.tables:
+        for cell in table.data.table_cells:
+            if isinstance(cell, RichTableCell):
+                referenced = cell.ref.resolve(result)
+                if not isinstance(referenced, TextItem) and cell.text and cell.text.strip() and cell.text not in seen:
+                    seen.add(cell.text)
+                    unique_texts.append(cell.text)
+            elif cell.text and cell.text.strip() and cell.text not in seen:
+                seen.add(cell.text)
+                unique_texts.append(cell.text)
+
+    batches = [unique_texts[i : i + BATCH_SIZE] for i in range(0, len(unique_texts), BATCH_SIZE)]
     cache = {}
 
-    def convert(text):
-        if not text or not text.strip():
-            return text
-        if text not in cache:
-            cache[text] = translate_text(text)
-        return cache[text]
+    if batches:
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = [executor.submit(_translate_batch, b, translate_text) for b in batches]
+            for future in as_completed(futures):
+                if is_cancelled and is_cancelled():
+                    for f in futures:
+                        f.cancel()
+                    raise TranslationCancelled()
+                cache.update(future.result())
 
     for item in result.texts:
         if isinstance(item, (CodeItem, FormulaItem)):
             continue
-        item.text = convert(item.text)
-        item.orig = item.text
-        item.prov = []
+        if item.text in cache:
+            item.text = cache[item.text]
+            item.orig = item.text
+            item.prov = []
+
     for table in result.tables:
         for cell in table.data.table_cells:
             if isinstance(cell, RichTableCell):
                 referenced = cell.ref.resolve(result)
                 if isinstance(referenced, TextItem):
                     cell.text = referenced.text
-                else:
-                    cell.text = convert(cell.text)
-            else:
-                cell.text = convert(cell.text)
+                elif cell.text in cache:
+                    cell.text = cache[cell.text]
+            elif cell.text in cache:
+                cell.text = cache[cell.text]
+
     return result
 
 
@@ -189,19 +251,25 @@ class TranslationWorker(QThread):
         self.model = model
         self.system_prompt = system_prompt
         self._cancelled = False
-        self._response = None
+        self._lock = threading.Lock()
+        self._active_responses = set()
 
     def cancel(self):
         self._cancelled = True
-        response = self._response
-        if response is not None:
+        with self._lock:
+            responses = list(self._active_responses)
+        for resp in responses:
             try:
-                response.close()
+                resp.close()
             except Exception:
                 pass
+    def _register_response(self, response):
+        with self._lock:
+            self._active_responses.add(response)
 
-    def _track(self, response):
-        self._response = response
+    def _unregister_response(self, response):
+        with self._lock:
+            self._active_responses.discard(response)
 
     def run(self):
         try:
@@ -210,8 +278,10 @@ class TranslationWorker(QThread):
                 document,
                 lambda text: chat_translate(
                     self.base_url, self.api_key, self.model, self.system_prompt, text,
-                    self._track, lambda: self._cancelled,
+                    self._register_response, self._unregister_response, lambda: self._cancelled,
                 ),
+                max_workers=MAX_CONCURRENT_REQUESTS,
+                is_cancelled=lambda: self._cancelled,
             )
             translated.save_as_json(self.output_json)
         except TranslationCancelled:
