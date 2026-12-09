@@ -1,4 +1,3 @@
-
 import os
 import sys
 import tempfile
@@ -6,15 +5,12 @@ import webbrowser
 from copy import deepcopy
 from pathlib import Path
 
-os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu --disable-gpu-compositing")
-
 #from annotated_types import doc
 from docling.datamodel.base_models import ConversionStatus, InputFormat
 from docling.datamodel.pipeline_options import (
     AcceleratorDevice,
     AcceleratorOptions,
     EasyOcrOptions,
-    OcrOptions,
     PdfPipelineOptions,
     RapidOcrOptions,
     TesseractCliOcrOptions,
@@ -31,13 +27,12 @@ from docling.pipeline.vlm_pipeline import VlmPipeline
 from docling_core.types.doc import DoclingDocument, ImageRefMode, PictureItem
 from PIL import ImageQt
 from pydantic import AnyUrl
-from PyQt6.QtCore import QCoreApplication, QSettings, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QSettings, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QGuiApplication, QIcon, QImage, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
-    QPlainTextEdit,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -47,21 +42,24 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QRadioButton,
     QSizePolicy,
     QSplitter,
-    QStatusBar,
-    QToolBar,
     QVBoxLayout,
     QWidget,
 )
 
-from viewers import BaseViewer, InputViewer, MDViewer
 from llm_translation import (
-    DEFAULT_BASE_URL, ModelListWorker, TranslationWorker, build_system_prompt,
+    DEFAULT_BASE_URL,
+    ModelListWorker,
+    TranslationWorker,
+    build_system_prompt,
     default_prompt_placeholder,
 )
+from viewers import BaseViewer, InputViewer, MDViewer
+
 
 def get_app_root() -> Path:
     if getattr(sys, "frozen", False):
@@ -461,18 +459,34 @@ class MainWindow(QMainWindow):
         self.ocr_controls = QWidget()
         ocr_layout = QHBoxLayout(self.ocr_controls)
         ocr_layout.setContentsMargins(0, 0, 0, 0)
-        ocr_layout.addWidget(QLabel("Engine:"))
+        engine_label = QLabel("Engine:")
+        model_label = QLabel("Model:")
+        first_label_width = max(
+            engine_label.sizeHint().width(),
+            model_label.sizeHint().width(),
+        )
+        engine_label.setFixedWidth(first_label_width)
+        model_label.setFixedWidth(first_label_width)
+        configuration_label = QLabel("Configuration:")
+        device_label = QLabel("Device:")
+        second_label_width = max(
+            configuration_label.sizeHint().width(),
+            device_label.sizeHint().width(),
+        )
+        configuration_label.setFixedWidth(second_label_width)
+        device_label.setFixedWidth(second_label_width)
+        ocr_layout.addWidget(engine_label)
         ocr_layout.addWidget(self.ocr_engine_combo)
-        ocr_layout.addWidget(QLabel("Configuration:"))
+        ocr_layout.addWidget(configuration_label)
         ocr_layout.addWidget(self.ocr_config_combo)
         ocr_layout.addWidget(QLabel("Hint:"))
         ocr_layout.addWidget(self.ocr_hint_input)
         self.vlm_controls = QWidget()
         vlm_layout = QHBoxLayout(self.vlm_controls)
         vlm_layout.setContentsMargins(0, 0, 0, 0)
-        vlm_layout.addWidget(QLabel("Model:"))
+        vlm_layout.addWidget(model_label)
         vlm_layout.addWidget(self.vlm_model_combo)
-        vlm_layout.addWidget(QLabel("Device:"))
+        vlm_layout.addWidget(device_label)
         vlm_layout.addWidget(self.vlm_device_combo)
         vlm_layout.addStretch()
         toolbar_groupbox_ocr.layout().addWidget(self.ocr_mode_radio, 0, 0)
