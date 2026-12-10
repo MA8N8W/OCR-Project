@@ -19,7 +19,7 @@ DEFAULT_SYSTEM_PROMPT = (
     "Reply with the translation only, without explanations or quotation marks."
 )
 
-STALL_TIMEOUT = 120
+STALL_TIMEOUT = 1800
 MAX_CONCURRENT_REQUESTS = 4
 BATCH_SIZE = 25
 
@@ -74,7 +74,7 @@ class TranslationCancelled(Exception):
 
 def chat_translate(
     base_url: str, api_key: str, model: str, system_prompt: str, text: str,
-    register_response=None, unregister_response=None, is_cancelled=None,
+    register_response=None, unregister_response=None, is_cancelled=None, thinking: bool = False,
 ) -> str:
     if is_cancelled and is_cancelled():
         raise TranslationCancelled()
@@ -86,6 +86,9 @@ def chat_translate(
         "model": model,
         "temperature": 0,
         "stream": True,
+        # "think" is read by Ollama; "reasoning_effort" by its OpenAI-compatible endpoint.
+        "think": thinking,
+        "reasoning_effort": "medium" if thinking else "none",
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": text},
@@ -241,9 +244,10 @@ class TranslationWorker(QThread):
 
     def __init__(
         self, input_json: Path, output_json: Path, base_url: str, api_key: str,
-        model: str, system_prompt: str,
+        model: str, system_prompt: str, thinking: bool = False,
     ):
         super().__init__()
+        self.thinking = thinking
         self.input_json = Path(input_json)
         self.output_json = Path(output_json)
         self.base_url = base_url
@@ -279,6 +283,7 @@ class TranslationWorker(QThread):
                 lambda text: chat_translate(
                     self.base_url, self.api_key, self.model, self.system_prompt, text,
                     self._register_response, self._unregister_response, lambda: self._cancelled,
+                    self.thinking,
                 ),
                 max_workers=MAX_CONCURRENT_REQUESTS,
                 is_cancelled=lambda: self._cancelled,

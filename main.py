@@ -166,6 +166,7 @@ class OCRWorker(QThread):
             raise RuntimeError(f"Conversion status: {result.status.value}" + (f". {details}" if details else ""))
         result.document.save_as_json(self.output_path)
         self.completed.emit(True, self.output_path)
+
 class MainWindow(MainWindowUI):
     def __init__(self):
         super().__init__()
@@ -274,6 +275,7 @@ class MainWindow(MainWindowUI):
         self.statusBar().showMessage("Translating...")
         self.translation_worker = TranslationWorker(
             self.ocr_json_path, output_path, self.translation_url_edit.text().strip(), "", model, prompt,
+            not self.translation_disable_thinking_checkbox.isChecked(),
         )
         self.translation_worker.completed.connect(self.on_translation_complete)
         self.translation_worker.start()

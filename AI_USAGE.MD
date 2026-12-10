@@ -29,21 +29,14 @@ Furthermore I want a checkbox for whether or not images should be extracted from
 ----------------------------------------------------------------------------------------------------------------------------------
 Prompt 03 - Images in MD Views
 ----------------------------------------------------------------------------------------------------------------------------------
-I want to have the option to choose a VLM based OCR engine as well (such as SmolDocling or GraniteDocling), what would be the best option for integrating that in the existing project? How do I manage the user using an OpenAI-compatible based model provider? How do VLM models for OCR work in general with Docling?
+I want to have the option to choose a VLM based OCR engine as well (such as SmolDocling or GraniteDocling), what would be the best option for integrating that in the existing project? How do I manage the user using an OpenAI-compatible model provider? How do VLM models for OCR work in general with Docling specifically?
 ----------------------------------------------------------------------------------------------------------------------------------
 Prompt 04 - Translation Module
 ----------------------------------------------------------------------------------------------------------------------------------
-Come up with a plan for integrating translation into this project.
+Analyze the current implementation of the translation UI, the dropdown menu labelled "Model" should automatically populate with all available models provided by an OpenAI compatible model provider (e.g.: ollama).
 
-Translation can be done by Argos Translate (source: https://github.com/argosopentech/argos-translate-gui/tree/main). Translation should use the in-memory intermediate file format (either as a result of performing OCR on a scanned document, or from directly loading in a json file from a previous OCR conversion) as the input. The resultant translation output should not overwrite this intermediate format, but instead create an intermediate format of it's own.
+the Source and Destination language textboxes should map to parameters in the default system prompt that is provided to the model when the "Start" button is pressed.
 
-The Save button should be replaced with a submenu to accomadate whether the user wants to save the OCR output or the translation output. 
-The two options in the save submenu should be something like "Save Scanned" and "Save Translated".
-Considering the only difference between these options (and possible future options) is which in-memory intermediate format is taken as the input for saving, it should be possible to share nearly all functionality.
+The UI's system prompt button when pressed should open a hovering textbox (meaning it doesn't cause the toolbar's height to change to accomodate the text box), where the default system prompt is set as placeholder text (to indicate to the user what can be written there intuitively).
 
-Currently the main toolbar has a translation groupbox, this should contain the controls for source and destination language (both being a dropdown list), a "Start" button to start the translation and a "Manage Packages" button that brings up a window which shows downloadable language packages for Argos.
-This is the official reference implementation using PyQt5: https://github.com/argosopentech/argos-translate-gui/tree/main
-
-Furthermore, hook up the output of the translation in the same manner to MD View 2, as is done for the OCR output to MD View 1.
-
-When any questions, inconsistencies and/or clarifications are encountered, first consult with me.
+Translation should work of of the internal intermediate file format gained from either performing OCR in the previous stage or loading a JSON file directly.

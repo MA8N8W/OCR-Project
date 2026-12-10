@@ -182,6 +182,10 @@ class MainWindowUI(QMainWindow):
         self.translation_target_edit.setPlaceholderText("e.g. English")
 
         self.translation_start_button = QPushButton("Start")
+        self.translation_disable_thinking_checkbox = QCheckBox("Disable Thinking")
+        self.translation_disable_thinking_checkbox.setToolTip(
+            "Stop reasoning models from thinking before answering. Generally Faster."
+        )
         self.translation_prompt_edit = QPlainTextEdit()
         self.translation_prompt_edit.setPlaceholderText(default_prompt_placeholder())
 
@@ -204,7 +208,8 @@ class MainWindowUI(QMainWindow):
         toolbar_groupbox_ocr = QGroupBox("Optical Character Recognition")
         ocr_grid = QGridLayout(toolbar_groupbox_ocr)
         ocr_grid.setContentsMargins(8, 0, 8, 8)
-        ocr_grid.setVerticalSpacing(1)
+        ocr_grid.setVerticalSpacing(3)
+        ocr_grid.setHorizontalSpacing(ocr_grid.horizontalSpacing() + 2 if ocr_grid.horizontalSpacing() >= 0 else 8)
 
         self.ocr_controls = QWidget()
         ocr_layout = QHBoxLayout(self.ocr_controls)
@@ -246,7 +251,8 @@ class MainWindowUI(QMainWindow):
         toolbar_groupbox_translation.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         trans_grid = QGridLayout(toolbar_groupbox_translation)
         trans_grid.setContentsMargins(8, 0, 8, 8)
-        trans_grid.setVerticalSpacing(1)
+        trans_grid.setVerticalSpacing(3)
+        trans_grid.setHorizontalSpacing(trans_grid.horizontalSpacing() + 2 if trans_grid.horizontalSpacing() >= 0 else 8)
         self.translation_provider_label = QLabel("Provider:")
         provider_cell = QHBoxLayout()
         provider_cell.setContentsMargins(0, 0, 0, 0)
@@ -266,7 +272,6 @@ class MainWindowUI(QMainWindow):
         prompt_cell.setSpacing(8)
         prompt_cell.addWidget(prompt_label)
         prompt_cell.addWidget(self.translation_prompt_button, 1)
-        prompt_cell.addWidget(self.translation_start_button)
         trans_grid.addWidget(QLabel("From:"), 0, 0)
         trans_grid.addWidget(self.translation_source_edit, 0, 1)
         trans_grid.addLayout(provider_cell, 0, 2)
@@ -274,6 +279,8 @@ class MainWindowUI(QMainWindow):
         trans_grid.addWidget(QLabel("To:"), 1, 0)
         trans_grid.addWidget(self.translation_target_edit, 1, 1)
         trans_grid.addLayout(prompt_cell, 1, 2, 1, 2)
+        trans_grid.addWidget(self.translation_disable_thinking_checkbox, 2, 0, 1, 2)
+        trans_grid.addWidget(self.translation_start_button, 2, 2, 1, 2, alignment=Qt.AlignmentFlag.AlignRight)
         # Views GroupBox layout
         toolbar_groupbox_views = QGroupBox("Views")
         views_layout = QHBoxLayout(toolbar_groupbox_views)
